@@ -153,7 +153,8 @@ function plot() {
   const key = ch.runs.filter(run => shown(ch, run)).map(run => '<span class="key"><i style="background:' + run.colour + '"></i>' +
     run.label + "</span>").join("");
   document.getElementById("legend").innerHTML = '<div class="keys">' + key + "</div>lines: equilibria (solid stable, dashed unstable) · ● fold" +
-    " · ○ state between folds · markers (R = " + ch.R0 + " " + ch.runit + "): click one<br>" + ch.centre + (ch.piece ? "<br>" + ch.piece : "");
+    " · ○ state between folds · markers (R = " + ch.R0 + " " + ch.runit + "): click one<br>" + ch.centre + (ch.piece ? "<br>" + ch.piece : "") +
+    (ch.status ? '<br><span style="color:var(--fg)">' + ch.status + "</span>" : "");
   ch.runs.forEach((run, ri) => {
     if (!shown(ch, run)) return;
     let first = true;
@@ -321,8 +322,10 @@ async function show() {
     const { run, part, i } = selected;
     const st = part.idx[i] === 0 ? "stable" : part.idx[i] < 0 ? "stability not computed" :
       "unstable (" + part.idx[i] + " negative eigenvalue" + (part.idx[i] > 1 ? "s" : "") + ")";
+    const atFold = part.folds.some(f => Math.abs(f[0] - part.k[i]) < 2e-3 && Math.abs(f[1] - part.len[i]) < 0.05);
     what.textContent = run.label;
     text = "<b>k = " + part.k[i].toFixed(4) + "</b> · crack length <b>" + part.len[i].toFixed(3) + "</b> " + ch.unit + " · " + st +
+      (atFold ? " · at a fold: one eigenvalue passes through zero here, this is the stored state nearest to it" : "") +
       (part.c ? "<br>centre of the boundary data (solved for): c = (" + part.c[i][0].toFixed(3) + ", " + part.c[i][1].toFixed(3) + ") from the lattice origin" : "");
   } else what.textContent = "";
   if (mode === "decay") {
