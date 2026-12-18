@@ -10,22 +10,40 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
     font: 14px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
-  #app { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); height: 100%; }
+  #app { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); height: 100%; }
   #left { display: flex; flex-direction: column; min-height: 0; }
   #side { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-  .bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 14px 8px; align-items: center; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 14px 6px; align-items: center; }
   .bar button { border: 1px solid var(--line); background: #fff; color: var(--fg); border-radius: 5px;
     padding: 5px 12px; font: inherit; cursor: pointer; }
   .bar button.on { border-color: #333; }
   .bar .sp { flex: 1; }
+  #chips { padding-top: 2px; }
+  #chips button { padding: 3px 9px; font-size: 13px; color: var(--muted); border-radius: 12px; }
+  #chips button.on { color: var(--fg); border-color: #777; background: #f4f4f4; }
+  #chips .gap { width: 10px; }
+  #notebtn { border: 0; color: var(--muted); padding: 5px 6px; }
   #prev, #next { min-width: 44px; min-height: 36px; font-size: 18px; }
-  #plot, #atoms { flex: 1; min-height: 0; overflow: hidden; }
+  #plot { flex: 1; min-height: 0; overflow: hidden; }
+  #view { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 4px 10px; }
+  #pic { max-width: 100%; max-height: 100%; object-fit: contain; display: none; }
   #legend { padding: 0 14px 12px; color: var(--muted); }
+  #legend .keys { display: flex; flex-wrap: wrap; gap: 3px 16px; margin-bottom: 6px; color: var(--fg); font-size: 13px;
+    max-height: 5.6em; overflow-y: auto; }
+  #legend .key i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
   #info { padding: 6px 14px 14px; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 3.4em; }
   #info b { color: var(--fg); font-weight: 600; }
+  #note { position: fixed; inset: 0; background: rgba(255,255,255,0.97); overflow: auto; display: none; z-index: 5; }
+  #note.on { display: block; }
+  #note .body { max-width: 760px; margin: 0 auto; padding: 26px 22px 60px; font-size: 15px; line-height: 1.55; }
+  #note h2 { font-size: 16px; margin: 1.7em 0 0.4em; }
+  #note h1 { font-size: 19px; margin: 0 0 0.6em; }
+  #note .close { position: fixed; top: 12px; right: 16px; border: 1px solid var(--line); background: #fff;
+    border-radius: 5px; padding: 5px 12px; font: inherit; cursor: pointer; }
+  #note .eq { margin: 0.7em 0; overflow-x: auto; }
   @media (max-width: 900px) {
     #app { grid-template-columns: minmax(0, 1fr); height: auto; }
-    #left { height: 70vh; } #side { border-left: 0; border-top: 1px solid var(--line); height: 70vh; }
+    #left { height: 78vh; } #side { border-left: 0; border-top: 1px solid var(--line); height: 62vh; }
   }
 
   #gate { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 10px;
@@ -43,23 +61,191 @@
 <div id="app">
   <div id="left">
     <div class="bar" id="tabs"></div>
+    <div class="bar" id="chips"></div>
     <div id="plot"></div>
-    <div id="legend">lines: equilibria (solid stable, dashed unstable) · ● fold · triangles: reached by minimisation while loading ▲ or unloading ▼ · click a point</div>
+    <div id="legend"></div>
   </div>
   <div id="side">
     <div class="bar">
       <span id="what"></span><span class="sp"></span>
-      <button id="prev" title="previous point of this run">‹</button>
-      <button id="next" title="next point of this run">›</button>
+      <button id="prev" title="previous picture of this curve">‹</button>
+      <button id="next" title="next picture of this curve">›</button>
     </div>
-    <div id="atoms"></div>
-    <div id="info">Click a point of the diagram to see the atoms at the crack tip.</div>
+    <div id="view"><img id="pic" alt="atoms at the crack tip"></div>
+    <div id="info"></div>
   </div>
 </div>
+<div id="note"><button class="close" id="noteclose">close</button><div class="body" id="notebody"></div></div>
 <script src="plotly.min.js"></script>
 <script>
+let DATA = null;
+let KEY = null, current = 0, selected = null;
+const filters = {};            // per chapter: sets of shown boundary conditions, radii, kinds
+const urls = new Map();
+const KIND = { path: "paths", loading: "loading runs" };
+
+async function picture(id) {
+  if (!KEY) return "img/" + id + ".webp";
+  if (!urls.has(id)) {
+    const buf = new Uint8Array(await (await fetch("d/" + DATA.files[id])).arrayBuffer());
+    const raw = await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, KEY, buf.slice(12));
+    urls.set(id, URL.createObjectURL(new Blob([raw], { type: "image/webp" })));
+  }
+  return urls.get(id);
+}
+const chapter = () => DATA.chapters[current];
+function filterOf(ch) {
+  if (!filters[ch.id]) {
+    const radii = [...new Set(ch.runs.map(r => r.R))].sort((a, b) => a - b);
+    const withPath = [...new Set(ch.runs.filter(r => r.kind === "path").map(r => r.R))].sort((a, b) => a - b);
+    const pick = withPath.length ? withPath[Math.floor((withPath.length - 1) / 2)] : radii[0];
+    filters[ch.id] = { bc: new Set(ch.runs.map(r => r.bc)), R: new Set([pick]), kind: new Set(ch.runs.map(r => r.kind)), radii };
+  }
+  return filters[ch.id];
+}
+const shown = (ch, run) => { const f = filterOf(ch); return f.bc.has(run.bc) && f.R.has(run.R) && f.kind.has(run.kind); };
+function tabs() {
+  const bar = document.getElementById("tabs");
+  DATA.chapters.forEach((p, i) => {
+    const b = document.createElement("button"); b.textContent = p.tab; if (i === 0) b.classList.add("on");
+    b.onclick = () => { current = i; selected = null;
+      bar.querySelectorAll("button.tab").forEach((x, j) => x.classList.toggle("on", j === i)); chips(); plot(); show(); };
+    b.classList.add("tab"); bar.appendChild(b);
+  });
+  if (DATA.note) {
+    const sp = document.createElement("span"); sp.className = "sp"; bar.appendChild(sp);
+    const n = document.createElement("button"); n.id = "notebtn"; n.textContent = "notes"; n.onclick = openNote; bar.appendChild(n);
+  }
+}
+function chips() {
+  const ch = chapter(), f = filterOf(ch), bar = document.getElementById("chips");
+  bar.innerHTML = "";
+  const add = (text, on, click) => { const b = document.createElement("button"); b.textContent = text;
+    if (on) b.classList.add("on"); b.onclick = () => { click(); selected = null; chips(); plot(); show(); }; bar.appendChild(b); };
+  const gap = () => { const s = document.createElement("span"); s.className = "gap"; bar.appendChild(s); };
+  const toggle = (set, v) => () => { if (set.has(v)) { if (set.size > 1) set.delete(v); } else set.add(v); };
+  [...new Set(ch.runs.map(r => r.bc))].forEach(v => add(DATA.bc[v], f.bc.has(v), toggle(f.bc, v)));
+  gap();
+  f.radii.forEach(v => add("R = " + v, f.R.has(v), toggle(f.R, v)));
+  if (f.radii.length > 1) add("all R", f.R.size === f.radii.length, () => {
+    if (f.R.size === f.radii.length) { f.R.clear(); f.R.add(f.radii[0]); } else f.radii.forEach(v => f.R.add(v)); });
+  const kinds = [...new Set(ch.runs.map(r => r.kind))];
+  if (kinds.length > 1) { gap(); kinds.forEach(v => add(KIND[v], f.kind.has(v), toggle(f.kind, v))); }
+}
+// nearest point of a part that has a picture
+function nearest(part, i) {
+  for (let d = 0; d < part.k.length; d++) {
+    if (part.img[i - d]) return i - d;
+    if (part.img[i + d]) return i + d;
+  }
+  return -1;
+}
+function plot() {
+  const ch = chapter(), traces = [];
+  // the key first: it changes the height left for the plot
+  const key = ch.runs.filter(run => shown(ch, run)).map(run => '<span class="key"><i style="background:' + run.colour + '"></i>' +
+    run.label + "</span>").join("");
+  document.getElementById("legend").innerHTML = '<div class="keys">' + key + "</div>lines: equilibria (solid stable, dashed unstable) · ● fold" +
+    (ch.runs.some(r => r.kind === "loading" && shown(ch, r)) ? " · triangles: reached by minimisation while loading ▲ or unloading ▼" : "") +
+    (ch.pictures === "folds" ? " · click a fold" : " · click a point");
+  ch.runs.forEach((run, ri) => {
+    if (!shown(ch, run)) return;
+    let first = true;
+    run.parts.forEach((part, pi) => {
+      const ids = part.k.map((_, i) => [ri, pi, i]);
+      if (run.kind === "path") {
+        // split into stable and unstable stretches; neighbours share their end points
+        let a = 0;
+        while (a < part.k.length) {
+          let b = a; const st = part.idx[a] === 0;
+          while (b + 1 < part.k.length && (part.idx[b + 1] === 0) === st) b++;
+          const lo = Math.max(a - (st ? 0 : 1), 0), hi = Math.min(b + (st ? 0 : 1), part.k.length - 1);
+          traces.push({ x: part.k.slice(lo, hi + 1), y: part.len.slice(lo, hi + 1), customdata: ids.slice(lo, hi + 1),
+            mode: "lines", name: run.label, legendgroup: run.label, showlegend: first, meta: 1,
+            line: { color: run.colour, width: st ? 2.4 : 1.3, dash: st ? "solid" : "dash" },
+            hovertemplate: "k %{x:.4f}<br>tip %{y:.3f}<extra></extra>" });
+          first = false; a = b + 1;
+        }
+        if (part.folds.length) {
+          const at = part.img.map((v, i) => v ? i : -1).filter(i => i >= 0), early = ch.pictures === "folds";
+          traces.push({ x: early ? at.map(i => part.k[i]) : part.folds.map(f => f[0]), y: early ? at.map(i => part.len[i]) : part.folds.map(f => f[1]),
+            customdata: early ? at.map(i => [ri, pi, i]) : undefined, meta: early ? 1 : undefined, mode: "markers",
+            legendgroup: run.label, showlegend: false, hoverinfo: early ? "x+y" : "skip",
+            marker: { size: early ? 8 : 6, color: run.colour, line: { color: "#fff", width: 1 } } });
+        }
+      } else {
+        traces.push({ x: part.k, y: part.len, customdata: ids, mode: "markers", name: run.label, legendgroup: run.label,
+          showlegend: first, meta: 1, marker: { size: 7, color: run.colour, symbol: part.name === "up" ? "triangle-up" : "triangle-down",
+            line: { color: "#fff", width: 0.5 } }, hovertemplate: "k %{x:.4f}<br>tip %{y:.3f}<extra></extra>" });
+        first = false;
+      }
+    });
+  });
+  const sel = selected;
+  traces.push({ x: sel ? [sel.part.k[sel.i]] : [], y: sel ? [sel.part.len[sel.i]] : [], mode: "markers",
+    marker: { size: 15, color: "rgba(0,0,0,0)", line: { color: "#111", width: 2 } }, showlegend: false, hoverinfo: "skip" });
+  const layout = {
+    margin: { l: 60, r: 16, t: 8, b: 48 }, hovermode: "closest", dragmode: "zoom", paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+    xaxis: { title: "load k = K / K_G", gridcolor: "#eee", zeroline: false },
+    yaxis: { title: "crack-tip position (" + ch.unit + "; 0 = centre of the boundary data)", gridcolor: "#eee", zeroline: false },
+    showlegend: false,
+    shapes: [{ type: "line", xref: "paper", x0: 0, x1: 1, y0: 0, y1: 0, line: { color: "#bbb", width: 1, dash: "dot" } },
+             { type: "line", yref: "paper", y0: 0, y1: 1, x0: 1, x1: 1, line: { color: "#bbb", width: 1, dash: "dot" } }],
+  };
+  Plotly.react("plot", traces, layout, { responsive: true, displaylogo: false,
+    modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d", "toImage"] });
+  const el = document.getElementById("plot");
+  el.removeAllListeners && el.removeAllListeners("plotly_click");
+  el.on("plotly_click", ev => {
+    const q = ev.points.find(pt => pt.data.meta !== undefined && pt.customdata);
+    if (!q) return;
+    const [ri, pi, i0] = q.customdata, run = chapter().runs[ri], part = run.parts[pi], i = nearest(part, i0);
+    if (i >= 0) select(run, part, i);
+  });
+}
+function select(run, part, i) {
+  selected = { run, part, i };
+  const n = document.getElementById("plot").data.length - 1;
+  Plotly.restyle("plot", { x: [[part.k[i]]], y: [[part.len[i]]] }, [n]);
+  show();
+}
+async function show() {
+  const ch = chapter(), info = document.getElementById("info"), what = document.getElementById("what"), pic = document.getElementById("pic");
+  if (!selected) { pic.style.display = "none"; what.textContent = "";
+    info.textContent = ch.pictures === "folds" ? "Click a fold (●) of the diagram to see the atoms at the crack tip." : "Click a point of the diagram to see the atoms at the crack tip."; return; }
+  const { run, part, i } = selected, token = part.img[i];
+  what.textContent = run.label;
+  const st = run.kind === "path" ? (ch.pictures === "folds" ? "fold" : part.idx[i] === 0 ? "stable" : part.idx[i] < 0 ? "stability not computed" :
+    "unstable (" + part.idx[i] + " negative eigenvalue" + (part.idx[i] > 1 ? "s" : "") + ")") : (part.idx[i] === 0 ? "minimum" : "not a minimum");
+  info.innerHTML = "<b>k = " + part.k[i].toFixed(4) + "</b> · crack tip <b>" + part.len[i].toFixed(3) + "</b> " + ch.unit + " · " + st +
+    "<br>orange: atoms that have lost a neighbour (crack faces)";
+  const url = await picture(token);
+  if (selected && selected.part.img[selected.i] === token) { pic.src = url; pic.style.display = "block"; }
+}
+function step(d) {
+  if (!selected) return;
+  const { run, part } = selected;
+  for (let i = selected.i + d; i >= 0 && i < part.k.length; i += d) if (part.img[i]) { select(run, part, i); return; }
+}
+document.getElementById("prev").onclick = () => step(-1);
+document.getElementById("next").onclick = () => step(1);
+addEventListener("keydown", ev => { if (ev.key === "ArrowLeft") step(-1); if (ev.key === "ArrowRight") step(1); if (ev.key === "Escape") closeNote(); });
+let mathReady = null;
+function openNote() {
+  const body = document.getElementById("notebody");
+  document.getElementById("note").classList.add("on");
+  if (!body.innerHTML) body.innerHTML = DATA.note;
+  if (!mathReady) mathReady = new Promise(done => {
+    window.MathJax = { tex: { inlineMath: [["\\(", "\\)"]], displayMath: [["\\[", "\\]"]] }, svg: { fontCache: "global" },
+      startup: { pageReady: () => MathJax.startup.defaultPageReady().then(done) } };
+    const s = document.createElement("script"); s.src = "tex-svg.js"; document.head.appendChild(s);
+  });
+}
+function closeNote() { document.getElementById("note").classList.remove("on"); }
+document.getElementById("noteclose").onclick = closeNote;
+function start() { tabs(); chips(); plot(); show(); }
 const SALT = "PUUIR/qRXJWfbSqkEuqwHQ==", ITER = 600000;
-let DATA = null, unlocking = false;
+let unlocking = false;
 document.getElementById("gate").addEventListener("submit", async ev => {
   ev.preventDefault();
   if (unlocking) return;  // one attempt at a time (the key derivation takes about a second)
@@ -77,128 +263,8 @@ document.getElementById("gate").addEventListener("submit", async ev => {
     msg.textContent = "wrong password, or the site was just updated: reload the page";
     return;
   }
-  gate.remove(); document.getElementById("app").classList.add("on"); tabs(); plot();
+  KEY = key; gate.remove(); document.getElementById("app").classList.add("on"); start();
 });
-let current = 0, selected = null;
-const cache = new Map();
-function framesOf(part) {
-  if (!cache.has(part)) {
-    const raw = Uint8Array.from(atob(part.frames), c => c.charCodeAt(0));
-    cache.set(part, new Int16Array(raw.buffer));
-  }
-  return cache.get(part);
-}
-function tabs() {
-  const bar = document.getElementById("tabs");
-  DATA.panels.forEach((p, i) => {
-    const b = document.createElement("button"); b.textContent = p.tab; if (i === 0) b.classList.add("on");
-    b.onclick = () => { current = i; selected = null;
-      bar.querySelectorAll("button").forEach((x, j) => x.classList.toggle("on", j === i)); plot(); atoms(); };
-    bar.appendChild(b);
-  });
-}
-// Points of a part that have a frame: every `every`-th.
-const hasFrame = (part, i) => i % part.every === 0 && i / part.every < part.nf;
-function plot() {
-  const panel = DATA.panels[current], traces = [];
-  panel.runs.forEach((run, ri) => {
-    let first = true;
-    run.parts.forEach((part, pi) => {
-      const ids = part.k.map((_, i) => [ri, pi, i]);
-      if (run.kind === "path") {
-        // split into stable and unstable stretches; neighbours share their end points
-        let a = 0;
-        while (a < part.k.length) {
-          let b = a; const st = part.idx[a] === 0;
-          while (b + 1 < part.k.length && (part.idx[b + 1] === 0) === st) b++;
-          const lo = Math.max(a - (st ? 0 : 1), 0), hi = Math.min(b + (st ? 0 : 1), part.k.length - 1);
-          traces.push({ x: part.k.slice(lo, hi + 1), y: part.len.slice(lo, hi + 1), customdata: ids.slice(lo, hi + 1),
-            mode: "lines", name: run.label, legendgroup: run.label, showlegend: first, meta: 1,
-            line: { color: run.colour, width: st ? 2.4 : 1.3, dash: st ? "solid" : "dash" },
-            hovertemplate: "k %{x:.4f}<br>length %{y:.3f}<extra></extra>" });
-          first = false; a = b + 1;
-        }
-        if (part.folds.length) traces.push({ x: part.folds.map(f => f[0]), y: part.folds.map(f => f[1]), mode: "markers",
-          legendgroup: run.label, showlegend: false, hoverinfo: "skip", marker: { size: 6, color: run.colour, line: { color: "#fff", width: 1 } } });
-      } else {
-        traces.push({ x: part.k, y: part.len, customdata: ids, mode: "markers", name: run.label, legendgroup: run.label,
-          showlegend: first, meta: 1, marker: { size: 7, color: run.colour, symbol: part.name === "up" ? "triangle-up" : "triangle-down",
-            line: { color: "#fff", width: 0.5 } }, hovertemplate: "k %{x:.4f}<br>length %{y:.3f}<extra></extra>" });
-        first = false;
-      }
-    });
-  });
-  const sel = selected;
-  traces.push({ x: sel ? [sel.part.k[sel.i]] : [], y: sel ? [sel.part.len[sel.i]] : [], mode: "markers",
-    marker: { size: 15, color: "rgba(0,0,0,0)", line: { color: "#111", width: 2 } }, showlegend: false, hoverinfo: "skip" });
-  const layout = {
-    margin: { l: 60, r: 16, t: 8, b: 48 }, hovermode: "closest", dragmode: "zoom", paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
-    xaxis: { title: "load k = K / K_G", gridcolor: "#eee", zeroline: false },
-    yaxis: { title: "crack length (periods; 0 = centre of the boundary data)", gridcolor: "#eee", zeroline: false },
-    legend: { orientation: "h", y: -0.16 },
-    shapes: [{ type: "line", xref: "paper", x0: 0, x1: 1, y0: 0, y1: 0, line: { color: "#bbb", width: 1, dash: "dot" } },
-             { type: "line", yref: "paper", y0: 0, y1: 1, x0: 1, x1: 1, line: { color: "#bbb", width: 1, dash: "dot" } }],
-  };
-  Plotly.react("plot", traces, layout, { responsive: true, displaylogo: false,
-    modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d", "toImage"] });
-  const el = document.getElementById("plot");
-  el.removeAllListeners && el.removeAllListeners("plotly_click");
-  el.on("plotly_click", ev => {
-    const q = ev.points.find(pt => pt.data.meta !== undefined && pt.customdata);
-    if (!q) return;
-    const [ri, pi, i0] = q.customdata, run = DATA.panels[current].runs[ri], part = run.parts[pi];
-    let i = Math.round(i0 / part.every) * part.every;            // nearest point with a frame
-    if (!hasFrame(part, i)) i = (part.nf - 1) * part.every;
-    select(run, part, i);
-  });
-}
-function select(run, part, i) {
-  selected = { run, part, i };
-  const n = document.getElementById("plot").data.length - 1;
-  Plotly.restyle("plot", { x: [[part.k[i]]], y: [[part.len[i]]] }, [n]);
-  atoms();
-}
-function atoms() {
-  const panel = DATA.panels[current], info = document.getElementById("info"), what = document.getElementById("what");
-  if (!selected) { Plotly.purge("atoms"); what.textContent = "";
-    info.textContent = "Click a point of the diagram to see the atoms at the crack tip."; return; }
-  const { run, part, i } = selected, f = framesOf(part), na = part.na, o = (i / part.every) * na * 3;
-  const x = [], y = [], z = [];
-  for (let a = 0; a < na; a++) { x.push(f[o + 3 * a] / 100); y.push(f[o + 3 * a + 1] / 100); z.push(f[o + 3 * a + 2] / 100); }
-  // bonds: pairs closer than run.bond (solid), up to run.stretched (dotted); images along the front
-  const lz = run.lz, rb = run.bond, rs = run.stretched, bx = [], by = [], sx = [], sy = [];
-  for (let a = 0; a < na; a++) for (let b = a + 1; b < na; b++) {
-    const dx = x[a] - x[b], dy = y[a] - y[b];
-    if (Math.abs(dx) > rs || Math.abs(dy) > rs) continue;
-    let dz = z[a] - z[b]; dz -= lz * Math.round(dz / lz);
-    const r = Math.hypot(dx, dy, dz);
-    if (r < rb) { bx.push(x[a], x[b], null); by.push(y[a], y[b], null); }
-    else if (r < rs) { sx.push(x[a], x[b], null); sy.push(y[a], y[b], null); }
-  }
-  const W = DATA.window, frac = z.map(v => ((v % lz) + lz) % lz / lz);
-  Plotly.react("atoms", [
-    { x: bx, y: by, mode: "lines", line: { color: "#1f2430", width: 1.3 }, hoverinfo: "skip" },
-    { x: sx, y: sy, mode: "lines", line: { color: "#eb6834", width: 1.1, dash: "dot" }, hoverinfo: "skip" },
-    { x, y, mode: "markers", marker: { size: 7, color: frac, colorscale: "Viridis", cmin: 0, cmax: 1, line: { color: "#fff", width: 0.5 } },
-      hovertemplate: "x₁ %{x:.2f} Å<br>x₂ %{y:.2f} Å<extra></extra>" },
-  ], { margin: { l: 44, r: 10, t: 6, b: 52 }, showlegend: false, dragmode: "zoom", paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
-       xaxis: { range: [-W[0] + 4, W[0] - 4], title: "x₁ (Å), crack advances to the right", zeroline: false, gridcolor: "#f2f2f2" },
-       yaxis: { range: [-W[1] + 2, W[1] - 2], scaleanchor: "x", zeroline: false, gridcolor: "#f2f2f2" } },
-     { responsive: true, displaylogo: false, modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d", "toImage"] });
-  what.textContent = run.label;
-  const st = run.kind === "path" ? (part.idx[i] === 0 ? "stable" : part.idx[i] < 0 ? "stability not computed" :
-    "unstable (" + part.idx[i] + " negative eigenvalue" + (part.idx[i] > 1 ? "s" : "") + ")") : (part.idx[i] === 0 ? "minimum" : "not a minimum");
-  info.innerHTML = "<b>k = " + part.k[i].toFixed(4) + "</b> · crack length <b>" + part.len[i].toFixed(3) + "</b> periods · " + st +
-    "<br>lines: pairs closer than " + rb.toFixed(2) + " Å" + (rs > rb ? "; dotted orange: up to " + rs.toFixed(2) + " Å" : "") + "; colour: height along the crack front";
-}
-function step(d) {
-  if (!selected) return;
-  const { run, part } = selected, i = selected.i + d * part.every;
-  if (i >= 0 && hasFrame(part, i)) select(run, part, i);
-}
-document.getElementById("prev").onclick = () => step(-1);
-document.getElementById("next").onclick = () => step(1);
-addEventListener("keydown", ev => { if (ev.key === "ArrowLeft") step(-1); if (ev.key === "ArrowRight") step(1); });
 </script>
 </body>
 </html>
