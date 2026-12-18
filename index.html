@@ -107,7 +107,7 @@ const chapter = () => DATA.chapters[current];
 function filterOf(ch) {
   if (!filters[ch.id]) {
     const radii = [...new Set(ch.runs.map(r => r.R))].sort((a, b) => a - b);
-    filters[ch.id] = { bc: new Set(ch.runs.map(r => r.bc)), R: new Set([ch.R0]), radii };
+    filters[ch.id] = { bc: new Set(ch.bc0 || ch.runs.map(r => r.bc)), R: new Set([ch.R0]), radii };
   }
   return filters[ch.id];
 }
@@ -132,7 +132,8 @@ function chips() {
     if (on) b.classList.add("on"); b.onclick = () => { click(); selected = null; chips(); plot(); show(); }; bar.appendChild(b); };
   const gap = () => { const s = document.createElement("span"); s.className = "gap"; bar.appendChild(s); };
   const toggle = (set, v) => () => { if (set.has(v)) { if (set.size > 1) set.delete(v); } else set.add(v); };
-  [...new Set(ch.runs.map(r => r.bc))].forEach(v => add(DATA.bc[v], f.bc.has(v), toggle(f.bc, v)));
+  const moving = v => v.startsWith("mc") ? 1 : 0;  // the "centre unknown" curves (Lennard-Jones) last
+  [...new Set(ch.runs.map(r => r.bc))].sort((a, b) => moving(a) - moving(b)).forEach(v => add(DATA.bc[v], f.bc.has(v), toggle(f.bc, v)));
   gap();
   f.radii.forEach(v => add("R = " + v + " " + ch.runit, f.R.has(v), toggle(f.R, v)));
   if (f.radii.length > 1) add("all R", f.R.size === f.radii.length, () => {
@@ -244,7 +245,8 @@ function decayPlots() {
     title: { text: title, font: { size: 13 }, x: 0.02, xanchor: "left", y: 0.97 },
     xaxis: { type: "log", title: xt, gridcolor: "#eee", zeroline: false }, yaxis: { type: "log", gridcolor: "#eee", zeroline: false, exponentformat: "power" } });
   const opt = { responsive: true, displayModeBar: false };
-  Plotly.react("dforce", force.concat(guide(force, [[-2, "r⁻²"], [-2.5, "r⁻⁵ᐟ²"]])),
+  const third = runs.some(r => r.bc === "mc3") ? [[-3, "r⁻³"]] : [];  // the K³ term (Lennard-Jones only)
+  Plotly.react("dforce", force.concat(guide(force, [[-2, "r⁻²"], [-2.5, "r⁻⁵ᐟ²"]].concat(third))),
     layout("residual force at the predictor, k = 1 (median per shell, bulk)", ""), opt);
   Plotly.react("dcorr", corr.concat(guide(corr, [[-1, "r⁻¹"], [-2, "r⁻²"]])),
     layout("corrector |Dw| (median per shell, bulk): dashed, the state at k = 1; solid, the selected state",
@@ -320,7 +322,8 @@ async function show() {
     const st = part.idx[i] === 0 ? "stable" : part.idx[i] < 0 ? "stability not computed" :
       "unstable (" + part.idx[i] + " negative eigenvalue" + (part.idx[i] > 1 ? "s" : "") + ")";
     what.textContent = run.label;
-    text = "<b>k = " + part.k[i].toFixed(4) + "</b> · crack length <b>" + part.len[i].toFixed(3) + "</b> " + ch.unit + " · " + st;
+    text = "<b>k = " + part.k[i].toFixed(4) + "</b> · crack length <b>" + part.len[i].toFixed(3) + "</b> " + ch.unit + " · " + st +
+      (part.c ? "<br>centre of the boundary data (solved for): c = (" + part.c[i][0].toFixed(3) + ", " + part.c[i][1].toFixed(3) + ") from the lattice origin" : "");
   } else what.textContent = "";
   if (mode === "decay") {
     pic.style.display = "none";
