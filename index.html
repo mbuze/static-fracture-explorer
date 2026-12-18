@@ -199,7 +199,15 @@ function plot() {
     const q = ev.points.find(pt => pt.data.meta !== undefined && pt.customdata);
     if (!q) return;
     const [ri, pi, i0] = q.customdata, run = chapter().runs[ri], part = run.parts[pi], i = nearest(part, i0);
-    if (i >= 0) select(run, part, i);
+    if (i >= 0) { select(run, part, i); return; }
+    // a curve without pictures: the nearest pictured state of the curves shown
+    const xa = el._fullLayout.xaxis, ya = el._fullLayout.yaxis; let best = null;
+    chapter().runs.filter(r => shown(chapter(), r)).forEach(r => r.parts.forEach(p => p.img.forEach((v, j) => {
+      if (!v) return;
+      const d = Math.hypot(xa.l2p(p.k[j]) - xa.l2p(q.x), ya.l2p(p.len[j]) - ya.l2p(q.y));
+      if (!best || d < best.d) best = { d, r, p, j };
+    })));
+    if (best) select(best.r, best.p, best.j);
   });
 }
 function select(run, part, i) {
