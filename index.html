@@ -29,6 +29,9 @@
   #pic { max-width: 100%; max-height: 100%; object-fit: contain; display: none; }
   #decay { display: none; flex-direction: column; width: 100%; height: 100%; min-height: 0; }
   #decay > div { flex: 1; min-height: 0; }
+  #eye { display: none; flex-direction: column; align-items: center; gap: 4px; }
+  #eyebar { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  #eyebar button { font-size: 12px; padding: 2px 8px; }
   #side .bar button.mode { color: var(--muted); }
   #side .bar button.mode.on { color: var(--fg); }
   #legend { padding: 0 14px 12px; color: var(--muted); }
@@ -74,12 +77,12 @@
   </div>
   <div id="side">
     <div class="bar">
-      <button class="mode on" id="m-atoms">atoms</button><button class="mode" id="m-decay">decay</button>
+      <button class="mode on" id="m-atoms">atoms</button><button class="mode" id="m-decay">decay</button><button class="mode" id="m-eye" title="interactive view of the whole domain (AtomEye)">AtomEye</button>
       <span id="what"></span><span class="sp"></span>
       <button id="prev" title="previous picture of this curve">‹</button>
       <button id="next" title="next picture of this curve">›</button>
     </div>
-    <div id="view"><img id="pic" alt="atoms at the crack tip"><div id="decay"><div id="dforce"></div><div id="dcorr"></div></div></div>
+    <div id="view"><img id="pic" alt="atoms at the crack tip"><div id="decay"><div id="dforce"></div><div id="dcorr"></div></div><div id="eye"><div id="eyebar"></div><div id="eyebox"></div></div></div>
     <div id="info"></div>
   </div>
 </div>
@@ -247,12 +250,70 @@ function decayPlots() {
     layout("corrector |Dw| (median per shell, bulk): dashed, the state at k = 1; solid, the selected state",
       "distance r from the centre of the boundary data (" + (ch.runit === "Å" ? "Å" : "spacings") + ")"), opt);
 }
+// AtomEye (J. Li; WebAssembly port and widget by J. Kermode, atomeye-widget on PyPI) in the
+// right-hand panel. The widget talks to an anywidget "model"; here a plain object stands in
+// for it. Positions: one gzipped Extended XYZ file per run, a frame per pictured state.
+const EYE_START = "change_atom_r_ratio -2\ntoggle_bond_mode\ntoggle_parallel_projection\nchange_bgcolor 1 1 1\nchange_wireframe_mode 4\n";
+const EYE_FIRST = ["toggle_coordination_coloring", "advance 0.5"];  // once the first atoms are loaded
+const EYE_BUTTONS = [["bonds", "toggle_bond_mode"], ["coordination", "toggle_coordination_coloring"],
+  ["clamped ring", "aux_property_coloring 0"], ["species", "original_normal_coloring"], ["projection", "toggle_parallel_projection"],
+  ["upright", "viewframe_upright"]];
+let eye = null;
+const texts = new Map();
+function eyeModel() {
+  const state = { xyz: "", data: null, frame: 0, width: 760, height: 470, commands: [], values: {}, startup: EYE_START }, on = {};
+  return { state, get: k => state[k], set(k, v) { state[k] = v; (on["change:" + k] || []).slice().forEach(f => f()); },
+    on(e, f) { (on[e] = on[e] || []).push(f); }, off(e, f) { on[e] = (on[e] || []).filter(g => g !== f); },
+    send() {}, save_changes() {} };
+}
+async function atomsText(run) {
+  if (!texts.has(run.id)) {
+    let buf = await (await fetch(KEY ? "d/" + run.xyz : "xyz/" + run.id + ".xyz.gz")).arrayBuffer();
+    if (KEY) { const b = new Uint8Array(buf); buf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12) }, KEY, b.slice(12)); }
+    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
+    texts.set(run.id, await new Response(stream).text());
+  }
+  return texts.get(run.id);
+}
+async function showEye(info, text) {
+  const hint = "<br>whole domain with the clamped ring · drag: rotate · Shift-drag: move · wheel: zoom · right-click an atom: information · ? for keys";
+  if (!selected) { info.textContent = "Click a marker of the diagram to load its atoms into AtomEye."; return; }
+  const { run, part, i } = selected, frame = run.frames ? run.frames[part.img[i]] : undefined;
+  if (frame === undefined) { info.innerHTML = text + "<br>no positions stored for this state"; return; }
+  info.innerHTML = text + "<br>loading…";
+  try {
+    if (eye && eye.chapter !== chapter().id) {  // another system, another size: a fresh viewer and view
+      const old = eye; eye = null;
+      try { (await old.ready)(); } catch (e) { /* it never started */ }
+      document.getElementById("eyebox").replaceChildren(); document.getElementById("eyebar").replaceChildren();
+    }
+    if (!eye) {
+      eye = { model: eyeModel(), run: null, ready: null, chapter: chapter().id };
+      eye.ready = import("./atomeye.js").then(m => m.default.render({ model: eye.model, el: document.getElementById("eyebox") }));
+      const bar = document.getElementById("eyebar");
+      EYE_BUTTONS.forEach(([name, cmd]) => { const b = document.createElement("button"); b.textContent = name; b.title = cmd;
+        b.onclick = () => eye.model.set("commands", eye.model.state.commands.concat([cmd])); bar.append(b); });
+    }
+    await eye.ready;
+    const xyz = await atomsText(run);
+    if (selected.run !== run || selected.part !== part || selected.i !== i) return;  // another state was chosen meanwhile
+    if (eye.run !== run.id) {
+      const first = eye.run === null;
+      eye.model.state.frame = frame; eye.run = run.id; eye.model.set("xyz", xyz);
+      if (first) eye.model.set("commands", EYE_FIRST.slice());
+    }
+    else eye.model.set("frame", frame);
+    info.innerHTML = text + hint;
+  } catch (e) { info.innerHTML = text + "<br>AtomEye could not be started here: " + (e.message || e); }
+}
 async function show() {
   const ch = chapter(), info = document.getElementById("info"), what = document.getElementById("what"), pic = document.getElementById("pic");
   const dec = document.getElementById("decay");
   document.getElementById("m-atoms").classList.toggle("on", mode === "atoms");
   document.getElementById("m-decay").classList.toggle("on", mode === "decay");
+  document.getElementById("m-eye").classList.toggle("on", mode === "eye");
   dec.style.display = mode === "decay" ? "flex" : "none";
+  document.getElementById("eye").style.display = mode === "eye" ? "flex" : "none";
   let text = "";
   if (selected) {
     const { run, part, i } = selected;
@@ -269,6 +330,7 @@ async function show() {
         selected.run.dec && selected.part.dec && selected.part.dec[selected.i] ? "" : " (No curve stored for this state: choose a fold.)");
     decayPlots(); return;
   }
+  if (mode === "eye") { pic.style.display = "none"; await showEye(info, text); return; }
   if (!selected) { pic.style.display = "none";
     info.textContent = "Click a marker of the diagram to see the atoms at the crack tip."; return; }
   const token = selected.part.img[selected.i];
@@ -278,6 +340,7 @@ async function show() {
 }
 document.getElementById("m-atoms").onclick = () => { mode = "atoms"; show(); };
 document.getElementById("m-decay").onclick = () => { mode = "decay"; show(); };
+document.getElementById("m-eye").onclick = () => { mode = "eye"; show(); };
 function step(d) {
   if (!selected) return;
   const { run, part } = selected;
@@ -285,7 +348,8 @@ function step(d) {
 }
 document.getElementById("prev").onclick = () => step(-1);
 document.getElementById("next").onclick = () => step(1);
-addEventListener("keydown", ev => { if (ev.key === "ArrowLeft") step(-1); if (ev.key === "ArrowRight") step(1); if (ev.key === "Escape") closeNote(); });
+addEventListener("keydown", ev => { if (ev.target.closest && ev.target.closest("#eye")) return;  // AtomEye has its own keys
+  if (ev.key === "ArrowLeft") step(-1); if (ev.key === "ArrowRight") step(1); if (ev.key === "Escape") closeNote(); });
 let mathReady = null;
 function openNote() {
   const body = document.getElementById("notebody");
