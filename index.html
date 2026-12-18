@@ -97,9 +97,7 @@ const chapter = () => DATA.chapters[current];
 function filterOf(ch) {
   if (!filters[ch.id]) {
     const radii = [...new Set(ch.runs.map(r => r.R))].sort((a, b) => a - b);
-    const withPath = [...new Set(ch.runs.filter(r => r.kind === "path").map(r => r.R))].sort((a, b) => a - b);
-    const pick = withPath.length ? withPath[Math.floor((withPath.length - 1) / 2)] : radii[0];
-    filters[ch.id] = { bc: new Set(ch.runs.map(r => r.bc)), R: new Set([pick]), kind: new Set(ch.runs.map(r => r.kind)), radii };
+    filters[ch.id] = { bc: new Set(ch.runs.map(r => r.bc)), R: new Set([ch.R0]), kind: new Set(ch.runs.map(r => r.kind)), radii };
   }
   return filters[ch.id];
 }
@@ -145,9 +143,9 @@ function plot() {
   // the key first: it changes the height left for the plot
   const key = ch.runs.filter(run => shown(ch, run)).map(run => '<span class="key"><i style="background:' + run.colour + '"></i>' +
     run.label + "</span>").join("");
-  document.getElementById("legend").innerHTML = '<div class="keys">' + key + "</div>lines: equilibria (solid stable, dashed unstable) · ● fold" +
+  document.getElementById("legend").innerHTML = '<div class="keys">' + key + "</div>lines: equilibria (solid stable, dashed unstable) · ● fold" + (ch.pictures === "folds" ? "" : " · ○ state between folds") +
     (ch.runs.some(r => r.kind === "loading" && shown(ch, r)) ? " · triangles: reached by minimisation while loading ▲ or unloading ▼" : "") +
-    (ch.pictures === "folds" ? " · click a fold" : " · click a point");
+    " · large markers: states with a picture, click one";
   ch.runs.forEach((run, ri) => {
     if (!shown(ch, run)) return;
     let first = true;
@@ -166,13 +164,14 @@ function plot() {
             hovertemplate: "k %{x:.4f}<br>tip %{y:.3f}<extra></extra>" });
           first = false; a = b + 1;
         }
-        if (part.folds.length) {
-          const at = part.img.map((v, i) => v ? i : -1).filter(i => i >= 0), early = ch.pictures === "folds";
-          traces.push({ x: early ? at.map(i => part.k[i]) : part.folds.map(f => f[0]), y: early ? at.map(i => part.len[i]) : part.folds.map(f => f[1]),
-            customdata: early ? at.map(i => [ri, pi, i]) : undefined, meta: early ? 1 : undefined, mode: "markers",
-            legendgroup: run.label, showlegend: false, hoverinfo: early ? "x+y" : "skip",
-            marker: { size: early ? 8 : 6, color: run.colour, line: { color: "#fff", width: 1 } } });
-        }
+        // states with a picture (clickable): the folds filled, the others hollow
+        const at = part.img.map((v, i) => v ? i : -1).filter(i => i >= 0), early = ch.pictures === "folds";
+        if (part.folds.length && !at.length) traces.push({ x: part.folds.map(f => f[0]), y: part.folds.map(f => f[1]), mode: "markers",
+          showlegend: false, hoverinfo: "skip", marker: { size: 5, color: run.colour, line: { color: "#fff", width: 1 } } });
+        const fold = i => early || part.folds.some(f => Math.abs(f[0] - part.k[i]) < 2e-3 && Math.abs(f[1] - part.len[i]) < 0.05);
+        traces.push({ x: at.map(i => part.k[i]), y: at.map(i => part.len[i]), customdata: at.map(i => [ri, pi, i]), meta: 1, mode: "markers",
+          showlegend: false, hovertemplate: "k %{x:.4f}<br>tip %{y:.3f}<extra></extra>",
+          marker: { size: 8, color: at.map(i => fold(i) ? run.colour : "#fff"), line: { color: run.colour, width: 1.5 } } });
       } else {
         traces.push({ x: part.k, y: part.len, customdata: ids, mode: "markers", name: run.label, legendgroup: run.label,
           showlegend: first, meta: 1, marker: { size: 7, color: run.colour, symbol: part.name === "up" ? "triangle-up" : "triangle-down",
@@ -212,7 +211,7 @@ function select(run, part, i) {
 async function show() {
   const ch = chapter(), info = document.getElementById("info"), what = document.getElementById("what"), pic = document.getElementById("pic");
   if (!selected) { pic.style.display = "none"; what.textContent = "";
-    info.textContent = ch.pictures === "folds" ? "Click a fold (●) of the diagram to see the atoms at the crack tip." : "Click a point of the diagram to see the atoms at the crack tip."; return; }
+    info.textContent = "Click a large marker of the diagram to see the atoms at the crack tip."; return; }
   const { run, part, i } = selected, token = part.img[i];
   what.textContent = run.label;
   const st = run.kind === "path" ? (ch.pictures === "folds" ? "fold" : part.idx[i] === 0 ? "stable" : part.idx[i] < 0 ? "stability not computed" :
