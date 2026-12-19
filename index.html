@@ -132,7 +132,7 @@ function chips() {
     if (on) b.classList.add("on"); b.onclick = () => { click(); selected = null; chips(); plot(); show(); }; bar.appendChild(b); };
   const gap = () => { const s = document.createElement("span"); s.className = "gap"; bar.appendChild(s); };
   const toggle = (set, v) => () => { if (set.has(v)) { if (set.size > 1) set.delete(v); } else set.add(v); };
-  const moving = v => v.startsWith("mc") ? 1 : 0;  // the "centre unknown" curves (Lennard-Jones) last
+  const moving = v => v.startsWith("mc") ? 1 : 0;  // the "centre unknown" curves last
   [...new Set(ch.runs.map(r => r.bc))].sort((a, b) => moving(a) - moving(b)).forEach(v => add(DATA.bc[v], f.bc.has(v), toggle(f.bc, v)));
   gap();
   f.radii.forEach(v => add("R = " + v + " " + ch.runit, f.R.has(v), toggle(f.R, v)));
@@ -246,7 +246,7 @@ function decayPlots() {
     title: { text: title, font: { size: 13 }, x: 0.02, xanchor: "left", y: 0.97 },
     xaxis: { type: "log", title: xt, gridcolor: "#eee", zeroline: false }, yaxis: { type: "log", gridcolor: "#eee", zeroline: false, exponentformat: "power" } });
   const opt = { responsive: true, displayModeBar: false };
-  const third = runs.some(r => r.bc === "mc3") ? [[-3, "r⁻³"]] : [];  // the K³ term (Lennard-Jones only)
+  const third = runs.some(r => r.bc === "mc3" || r.bc === "mc_third") ? [[-3, "r⁻³"]] : [];  // the K³ term (2D lattices only)
   Plotly.react("dforce", force.concat(guide(force, [[-2, "r⁻²"], [-2.5, "r⁻⁵ᐟ²"]].concat(third))),
     layout("residual force at the predictor, k = 1 (median per shell, bulk)", ""), opt);
   Plotly.react("dcorr", corr.concat(guide(corr, [[-1, "r⁻¹"], [-2, "r⁻²"]])),
